@@ -3,6 +3,7 @@ name = "gfshare-core"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
+readme = "README.md"
 authors.workspace = true
 description = "A Rust implementation of Shamir's Secret Sharing Scheme, input/output compatible with libgfshare"
 repository.workspace = true
