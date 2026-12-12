@@ -16,7 +16,7 @@ This repository contains two crates:
 
 | Crate | Path | Description |
 | --- | --- | --- |
-| `gfshare-core` | `gfshare-core/` | The library: `Encoder` and `Decoder` types. Does not depend on `clap` or `anyhow`. |
+| `gfshare-core` | `gfshare-core/` | The library: `Encoder` and `Decoder` types. |
 | `gfshare` | `/` | The command line tool, built on `gfshare-core`. |
 
 ## Command line usage
