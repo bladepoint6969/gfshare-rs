@@ -5,11 +5,21 @@ edition = "2024"
 license.workspace = true
 authors.workspace = true
 description = "An implementation of Shamir's Secret sharing, compatible with libgfshare's `gfsplit` and `gfcombine`"
+repository.workspace = true
+exclude.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [workspace]
 members = ["gfshare-core"]
+
+[workspace.package]
 license = "MIT"
 authors = ["Ben Buckley <ben.buckley@outlook.com>"]
+repository = "https://github.com/bladepoint6969/gfshare-rs/"
+exclude = ["/.github", "/.vscode", ".pre-commit-config.yaml"]
+keywords = ["secret-sharing", "shamir", "threshold", "cryptography", "vss"]
+categories = ["cryptography", "algorithms"]
 
 [workspace.dependencies]
 anyhow = "1"

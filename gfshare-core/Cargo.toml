@@ -4,7 +4,11 @@ version = "0.1.0"
 edition = "2024"
 license.workspace = true
 authors.workspace = true
-description = "A Rust implementation of Shamir's Secret Sharing Scheme, intput/output compatible with libgfshare"
+description = "A Rust implementation of Shamir's Secret Sharing Scheme, input/output compatible with libgfshare"
+repository.workspace = true
+exclude.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
 rand.workspace = true
