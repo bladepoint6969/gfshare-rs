@@ -1,0 +1,409 @@
+//! A Rust implementation of `libgfshare`, a library for Shamir's Secret Sharing Scheme (SSSS).
+
+#![forbid(unsafe_code)]
+#![deny(
+    missing_copy_implementations,
+    missing_debug_implementations,
+    missing_docs,
+    trivial_casts,
+    trivial_numeric_casts,
+    unused_import_braces,
+    unused_qualifications,
+    clippy::unwrap_used
+)]
+
+use std::num::NonZeroU8;
+
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
+
+static LOGS: [u8; 256] = {
+    let mut logs = [0u8; 256];
+    let mut x: u32 = 1;
+    let mut i = 0;
+    while i < 255 {
+        logs[x as usize] = i;
+        x = x.wrapping_mul(2);
+        if x >= 256 {
+            x ^= 0x11d;
+        }
+        i += 1;
+    }
+    logs
+};
+
+static EXPS: [u8; 510] = {
+    let mut exps = [0u8; 256];
+    let mut x: u32 = 1;
+    let mut i = 0;
+    while i < 255 {
+        exps[i] = x as u8;
+        x = x.wrapping_mul(2);
+        if x >= 256 {
+            x ^= 0x11d;
+        }
+        i += 1;
+    }
+    let mut long_exps = [0u8; 510];
+    i = 0;
+    while i < 510 {
+        long_exps[i] = exps[i % 255];
+        i += 1;
+    }
+    long_exps
+};
+
+#[derive(Debug, Clone, Copy, thiserror::Error)]
+/// An error type for the SSSS encoder and decoder.
+pub enum Error {
+    #[error("Invalid threshold {0} for {1} shares")]
+    /// An error indicating that the threshold is invalid for the given number of shares.
+    InvalidThreshold(NonZeroU8, usize),
+    #[error("Secret length mismatch: expected {0}, got {1}")]
+    /// An error indicating that the secret length does not match the expected length.
+    SecretLengthMismatch(usize, usize),
+    #[error("Invalid share number {0}")]
+    /// An error indicating that the share number is invalid.
+    InvalidShareNumber(NonZeroU8),
+    #[error("Invalid buffer size: expected {0}, got {1}")]
+    /// An error indicating that a provided output buffer is too small.
+    BufferTooSmall(usize, usize),
+}
+
+#[derive(Clone, Zeroize, ZeroizeOnDrop)]
+/// A Shamir's Secret Sharing Scheme (SSSS) encoder.
+pub struct Encoder {
+    size: usize,
+    threshold: NonZeroU8,
+    sharenrs: Vec<NonZeroU8>,
+    coeffs: Vec<u8>, // threshold * size
+}
+
+/// Hand-written so that the coefficients (which contain the secret) never appear in logs.
+impl std::fmt::Debug for Encoder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Encoder")
+            .field("size", &self.size)
+            .field("threshold", &self.threshold)
+            .field("sharenrs", &self.sharenrs)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Encoder {
+    /// Creates a new `Encoder` with the given parameters.
+    pub fn new(size: usize, threshold: NonZeroU8, sharenrs: Vec<NonZeroU8>) -> Result<Self, Error> {
+        if threshold.get() as usize > sharenrs.len() {
+            return Err(Error::InvalidThreshold(threshold, sharenrs.len()));
+        }
+        Ok(Self {
+            size,
+            threshold,
+            sharenrs,
+            coeffs: vec![0u8; threshold.get() as usize * size],
+        })
+    }
+
+    /// Provide a secret to the encoder. (this re-scrambles the coefficients)
+    pub fn set_secret(&mut self, secret: &[u8], rng: &mut impl rand::CryptoRng) {
+        if secret.len() != self.size {
+            self.size = secret.len();
+            self.coeffs.zeroize();
+            self.coeffs
+                .resize(self.threshold.get() as usize * self.size, 0);
+        }
+        let count = (self.threshold.get() as usize - 1) * self.size;
+        self.coeffs[count..count + self.size].copy_from_slice(secret);
+        rng.fill_bytes(&mut self.coeffs[..count]);
+    }
+
+    /// Extract a share from the context. The share number must be one of the share numbers provided to the encoder.
+    ///
+    /// `share_nr` is the number of the share you want.
+    pub fn get_share(&self, share_nr: NonZeroU8) -> Result<Vec<u8>, Error> {
+        let mut share = vec![0u8; self.size];
+        let Some(share_nr) = self.sharenrs.iter().find(|&n| n == &share_nr) else {
+            return Err(Error::InvalidShareNumber(share_nr));
+        };
+        if self.size == 0 {
+            return Ok(share);
+        }
+        let ilog = LOGS[share_nr.get() as usize] as usize;
+        // `mul[b]` is `b * share_nr` in GF(256). A table lookup per byte is
+        // branch-free and faster than going through the log/exp tables each time.
+        // The table depends only on the (public) share number.
+        let mut mul = [0u8; 256];
+        for (b, m) in mul.iter_mut().enumerate().skip(1) {
+            *m = EXPS[ilog + LOGS[b] as usize];
+        }
+        let mut coeffs = self.coeffs.chunks_exact(self.size);
+        share.copy_from_slice(coeffs.next().expect("threshold is at least 1"));
+
+        for coeff in coeffs.take(self.threshold.get() as usize - 1) {
+            for (b, &c) in share.iter_mut().zip(coeff) {
+                *b = mul[*b as usize] ^ c;
+            }
+        }
+
+        Ok(share)
+    }
+}
+
+#[derive(Clone, Zeroize, ZeroizeOnDrop)]
+/// A Shamir's Secret Sharing Scheme (SSSS) decoder.
+pub struct Decoder {
+    size: usize,
+    sharenrs: Vec<NonZeroU8>,
+    shares: Vec<u8>, // sharenrs.len() * size
+}
+
+/// Hand-written so that the buffered shares never appear in logs.
+impl std::fmt::Debug for Decoder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Decoder")
+            .field("size", &self.size)
+            .field("sharenrs", &self.sharenrs)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Decoder {
+    /// Creates a new `Decoder` with the given parameters.
+    pub fn new(size: usize, sharenrs: Vec<NonZeroU8>) -> Self {
+        let share_size = sharenrs.len() * size;
+        Self {
+            size,
+            sharenrs,
+            shares: vec![0u8; share_size],
+        }
+    }
+
+    /// Inform the decoder a change in share indexes
+    pub fn new_shares(&mut self, sharenrs: Vec<NonZeroU8>) {
+        self.sharenrs = sharenrs;
+        self.shares.zeroize();
+        self.shares.resize(self.sharenrs.len() * self.size, 0);
+    }
+
+    /// Provide a share context with one of the shares.
+    pub fn give_share(&mut self, share_nr: NonZeroU8, share: &[u8]) -> Result<(), Error> {
+        if share.len() != self.size {
+            return Err(Error::SecretLengthMismatch(self.size, share.len()));
+        }
+        let Some(share_nr) = self.sharenrs.iter().position(|&n| n == share_nr) else {
+            return Err(Error::InvalidShareNumber(share_nr));
+        };
+        let start_idx = share_nr * self.size;
+        self.shares[start_idx..start_idx + self.size].copy_from_slice(share);
+        Ok(())
+    }
+
+    /// Extract the secret by interpolation of the shares.
+    pub fn extract_to_buf(&self, secret: &mut [u8]) -> Result<(), Error> {
+        if secret.len() < self.size {
+            return Err(Error::BufferTooSmall(self.size, secret.len()));
+        }
+        let secret = &mut secret[..self.size];
+        secret.fill(0);
+        for (i_idx, i) in self.sharenrs.iter().enumerate() {
+            let mut l1_top = 0;
+            let mut l1_bottom = 0;
+
+            for j in self.sharenrs.iter() {
+                if i == j {
+                    continue;
+                }
+
+                l1_top += LOGS[j.get() as usize] as u16;
+                if l1_top >= 0xff {
+                    l1_top -= 0xff;
+                }
+                l1_bottom += LOGS[(i.get() ^ j.get()) as usize] as u16;
+                if l1_bottom >= 0xff {
+                    l1_bottom -= 0xff;
+                }
+            }
+            if l1_bottom > l1_top {
+                l1_top += 0xff;
+            }
+            l1_top -= l1_bottom;
+
+            // `mul[b]` is `b * L(i)` in GF(256); `mul[0]` stays 0.
+            let mut mul = [0u8; 256];
+            for (b, m) in mul.iter_mut().enumerate().skip(1) {
+                *m = EXPS[l1_top as usize + LOGS[b] as usize];
+            }
+            let share = &self.shares[self.size * i_idx..][..self.size];
+            for (b, &share_byte) in secret.iter_mut().zip(share) {
+                *b ^= mul[share_byte as usize];
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Extract the secret by interpolation of the shares.
+    pub fn extract(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
+        let mut secret = Zeroizing::new(vec![0u8; self.size]);
+
+        self.extract_to_buf(&mut secret)?;
+
+        Ok(secret)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use crate::{Decoder, EXPS, Encoder, LOGS};
+    use std::num::NonZeroU8;
+
+    fn nz(x: u8) -> NonZeroU8 {
+        NonZeroU8::new(x).expect("non-zero share number")
+    }
+
+    #[test]
+    fn test_static_equalities() {
+        for i in 0..255 {
+            assert_eq!(LOGS[EXPS[i] as usize], i as u8);
+            assert_eq!(LOGS[EXPS[i + 255] as usize], i as u8);
+            assert_eq!(EXPS[i], EXPS[i + 255]);
+        }
+        for i in 1..=255 {
+            assert_eq!(EXPS[LOGS[i] as usize], i as u8);
+            assert_eq!(EXPS[LOGS[i] as usize + 255], i as u8);
+        }
+    }
+
+    #[test]
+    fn test_round_trip() {
+        let secret = b"hello world \x00\xff";
+        let nrs: Vec<_> = [1u8, 7, 20, 200, 255].into_iter().map(nz).collect();
+        let mut enc = Encoder::new(secret.len(), nz(3), nrs.clone()).expect("valid encoder");
+        enc.set_secret(secret, &mut rand::rng());
+        let shares: Vec<_> = nrs
+            .iter()
+            .map(|&n| enc.get_share(n).expect("known share number"))
+            .collect();
+
+        // Any 3 of the 5 shares, in any order, recover the secret.
+        for combo in [[0usize, 1, 2], [2, 3, 4], [0, 3, 4], [4, 1, 0]] {
+            let mut dec = Decoder::new(secret.len(), combo.iter().map(|&i| nrs[i]).collect());
+            for &i in &combo {
+                dec.give_share(nrs[i], &shares[i])
+                    .expect("known share number");
+            }
+            assert_eq!(*dec.extract().unwrap(), secret);
+        }
+
+        // Empty slots (`None`) are skipped.
+        let mut dec = Decoder::new(secret.len(), vec![nrs[0], nrs[2], nrs[4]]);
+        for i in [0, 2, 4] {
+            dec.give_share(nrs[i], &shares[i])
+                .expect("known share number");
+        }
+        assert_eq!(*dec.extract().unwrap(), secret);
+    }
+
+    /// Builds a decoder holding every share of a 3-of-5 split of `secret`.
+    fn decoder_for(secret: &[u8]) -> Decoder {
+        let nrs: Vec<_> = [1u8, 7, 20, 200, 255].into_iter().map(nz).collect();
+        let mut enc = Encoder::new(secret.len(), nz(3), nrs.clone()).expect("valid encoder");
+        enc.set_secret(secret, &mut rand::rng());
+        let mut dec = Decoder::new(secret.len(), nrs.to_vec());
+        for &n in &nrs {
+            dec.give_share(n, &enc.get_share(n).expect("known share number"))
+                .expect("known share number");
+        }
+        dec
+    }
+
+    #[test]
+    fn test_extract_to_buf_exact_size() {
+        let secret = b"hello world";
+        let dec = decoder_for(secret);
+        let mut buf = vec![0xAAu8; secret.len()];
+        dec.extract_to_buf(&mut buf)
+            .expect("buffer is large enough");
+        assert_eq!(buf, secret);
+    }
+
+    /// Regression: an oversized buffer used to panic (or mix in bytes from
+    /// neighbouring shares) because the whole slice was iterated, not `size` bytes.
+    #[test]
+    fn test_extract_to_buf_oversized_buffer() {
+        let secret = b"hello world";
+        let dec = decoder_for(secret);
+        let mut buf = vec![0xAAu8; secret.len() + 16];
+        dec.extract_to_buf(&mut buf)
+            .expect("buffer is large enough");
+        assert_eq!(&buf[..secret.len()], secret);
+        assert!(
+            buf[secret.len()..].iter().all(|&b| b == 0xAA),
+            "bytes past `size` must be left untouched"
+        );
+    }
+
+    #[test]
+    fn test_extract_to_buf_too_small() {
+        let dec = decoder_for(b"hello world");
+        let mut buf = [0xAAu8; 4];
+        assert!(matches!(
+            dec.extract_to_buf(&mut buf),
+            Err(crate::Error::BufferTooSmall(11, 4))
+        ));
+        assert_eq!(buf, [0xAA; 4], "buffer must not be modified on error");
+    }
+
+    #[test]
+    fn test_debug_does_not_leak_secret_material() {
+        let secret = [0x11u8, 0x22, 0x33, 0x44];
+        let nrs: Vec<_> = [1u8, 2, 3].into_iter().map(nz).collect();
+        let mut enc = Encoder::new(secret.len(), nz(2), nrs.clone()).expect("valid encoder");
+        enc.set_secret(&secret, &mut rand::rng());
+        let enc_dbg = format!("{enc:?}");
+        // A derived `Debug` would print the coefficients, which end with the secret.
+        assert!(!enc_dbg.contains("17, 34, 51, 68"), "{enc_dbg}");
+        assert!(!enc_dbg.contains("coeffs"), "{enc_dbg}");
+
+        let mut dec = Decoder::new(secret.len(), nrs.clone());
+        dec.give_share(nz(1), &[0xAB, 0xCD, 0xEF, 0x01])
+            .expect("known share number");
+        let dec_dbg = format!("{dec:?}");
+        assert!(!dec_dbg.contains("171, 205, 239, 1"), "{dec_dbg}");
+        assert!(!dec_dbg.contains("shares"), "{dec_dbg}");
+    }
+
+    #[test]
+    fn test_new_shares_resizes_and_clears() {
+        let secret = b"hello world";
+        let nrs: Vec<_> = [1u8, 7, 20, 200, 255].into_iter().map(nz).collect();
+        let mut enc = Encoder::new(secret.len(), nz(3), nrs.clone()).expect("valid encoder");
+        enc.set_secret(secret, &mut rand::rng());
+
+        // Start with 4 slots, then switch to a different set of 3 numbers.
+        let mut dec = Decoder::new(secret.len(), nrs[..4].to_vec());
+        dec.new_shares(vec![nrs[4], nrs[0], nrs[2]]);
+        for &n in &[nrs[4], nrs[0], nrs[2]] {
+            dec.give_share(n, &enc.get_share(n).expect("known share number"))
+                .expect("known share number");
+        }
+        assert_eq!(&**dec.extract().expect("buffer sized"), secret);
+
+        // Growing again must not carry over the old shares.
+        dec.new_shares(nrs.clone());
+        assert!(dec.shares.iter().all(|&b| b == 0));
+        assert_eq!(dec.shares.len(), nrs.len() * secret.len());
+    }
+
+    #[test]
+    fn test_zero_length_secret() {
+        let nrs: Vec<_> = [1u8, 2, 3].into_iter().map(nz).collect();
+        let mut enc = Encoder::new(0, nz(2), nrs.clone()).expect("valid encoder");
+        enc.set_secret(&[], &mut rand::rng());
+        let share = enc.get_share(nz(1)).expect("known share number");
+        assert!(share.is_empty());
+        let mut dec = Decoder::new(0, nrs);
+        dec.give_share(nz(1), &share).expect("known share number");
+        assert!(dec.extract().expect("buffer sized").is_empty());
+    }
+}
