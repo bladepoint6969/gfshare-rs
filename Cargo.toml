@@ -2,9 +2,14 @@
 name = "gfshare"
 version = "0.1.0"
 edition = "2024"
+license.workspace = true
+authors.workspace = true
+description = "An implementation of Shamir's Secret sharing, compatible with libgfshare's `gfsplit` and `gfcombine`"
 
 [workspace]
 members = ["gfshare-core"]
+license = "MIT"
+authors = ["Ben Buckley <ben.buckley@outlook.com>"]
 
 [workspace.dependencies]
 anyhow = "1"
