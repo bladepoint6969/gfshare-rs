@@ -20,6 +20,7 @@ All notable changes to this project will be documented in this file.
 
 - Add readme
 - *(readme)* Add crate and license badges
+- *(changelog)* Add changelog
 
 ### ⚙️ Miscellaneous Tasks
 
