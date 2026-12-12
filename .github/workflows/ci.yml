@@ -40,18 +40,18 @@ jobs:
       fail-fast: false
       matrix:
         job:
-          - { name: "macOS-arm64",        os: "macOS-latest",   target: "aarch64-apple-darwin",           use-cross: true }
-          - { name: "macOS-amd64",        os: "macOS-latest",   target: "x86_64-apple-darwin",                            }
-          - { name: "windows-amd64",      os: "windows-latest", target: "x86_64-pc-windows-msvc",                         }
-          - { name: "windows-aarch64",    os: "windows-latest", target: "aarch64-pc-windows-msvc",        use-cross: true }
-          - { name: "linux-gnu",          os: "ubuntu-latest",  target: "x86_64-unknown-linux-gnu",                       }
-          - { name: "linux-musl",         os: "ubuntu-latest",  target: "x86_64-unknown-linux-musl",      use-cross: true }
-          - { name: "linux-aarch64-gnu",  os: "ubuntu-latest",  target: "aarch64-unknown-linux-gnu",      use-cross: true }
-          - { name: "linux-aarch64-musl", os: "ubuntu-latest",  target: "aarch64-unknown-linux-musl",     use-cross: true }
-          - { name: "linux-arm-gnu",      os: "ubuntu-latest",  target: "arm-unknown-linux-gnueabi",      use-cross: true }
-          - { name: "linux-arm-musl",     os: "ubuntu-latest",  target: "arm-unknown-linux-musleabihf",   use-cross: true }
-          - { name: "linux-armv7-gnu",    os: "ubuntu-latest",  target: "armv7-unknown-linux-gnueabihf",  use-cross: true }
-          - { name: "linux-armv7-musl",   os: "ubuntu-latest",  target: "armv7-unknown-linux-musleabihf", use-cross: true }
+          - { name: "macOS-arm64",        os: "macOS-latest",   target: "aarch64-apple-darwin"           }
+          - { name: "macOS-amd64",        os: "macOS-latest",   target: "x86_64-apple-darwin"            }
+          - { name: "windows-amd64",      os: "windows-latest", target: "x86_64-pc-windows-msvc"         }
+          - { name: "windows-aarch64",    os: "windows-latest", target: "aarch64-pc-windows-msvc"        }
+          - { name: "linux-gnu",          os: "ubuntu-latest",  target: "x86_64-unknown-linux-gnu"       }
+          - { name: "linux-musl",         os: "ubuntu-latest",  target: "x86_64-unknown-linux-musl"      }
+          - { name: "linux-aarch64-gnu",  os: "ubuntu-latest",  target: "aarch64-unknown-linux-gnu"      }
+          - { name: "linux-aarch64-musl", os: "ubuntu-latest",  target: "aarch64-unknown-linux-musl"     }
+          - { name: "linux-arm-gnu",      os: "ubuntu-latest",  target: "arm-unknown-linux-gnueabi"      }
+          - { name: "linux-arm-musl",     os: "ubuntu-latest",  target: "arm-unknown-linux-musleabihf"   }
+          - { name: "linux-armv7-gnu",    os: "ubuntu-latest",  target: "armv7-unknown-linux-gnueabihf"  }
+          - { name: "linux-armv7-musl",   os: "ubuntu-latest",  target: "armv7-unknown-linux-musleabihf" }
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -73,8 +73,6 @@ jobs:
         with:
           # NB: sets CARGO_BUILD_TARGET evar - do not need --target flag in build
           target: ${{ matrix.job.target }}
-      - uses: taiki-e/install-action@cross
-        if: ${{ matrix.job.use-cross }}
 
       - name: Installing needed Ubuntu dependencies
         if: matrix.job.os == 'ubuntu-latest'
@@ -92,7 +90,6 @@ jobs:
   clippy:
     name: Clippy
     runs-on: ubuntu-latest
-    if: github.event_name != 'pull_request'
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -101,7 +98,6 @@ jobs:
   formatting:
     name: Formatting
     runs-on: ubuntu-latest
-    if: github.event_name != 'pull_request'
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
