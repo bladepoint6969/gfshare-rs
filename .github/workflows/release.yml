@@ -133,6 +133,8 @@ jobs:
     name: Publish release
     needs: [changelog, build-release-artifacts]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Download all artifacts
         uses: actions/download-artifact@v8
