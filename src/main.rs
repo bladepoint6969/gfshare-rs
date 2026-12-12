@@ -17,7 +17,7 @@ use std::{
 
 use anyhow::Result;
 use clap::Parser;
-use gfshare::{Decoder, Encoder};
+use gfshare_core::{Decoder, Encoder};
 use rand::RngExt;
 use zeroize::Zeroizing;
 

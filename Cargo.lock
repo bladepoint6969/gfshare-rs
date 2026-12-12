@@ -148,6 +148,16 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "gfshare-core",
+ "rand",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
+name = "gfshare-core"
+version = "0.1.0"
+dependencies = [
  "rand",
  "thiserror",
  "zeroize",
