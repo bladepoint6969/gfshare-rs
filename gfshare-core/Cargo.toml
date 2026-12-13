@@ -15,3 +15,10 @@ categories.workspace = true
 rand.workspace = true
 thiserror.workspace = true
 zeroize.workspace = true
+
+[dev-dependencies]
+criterion = "0.8.2"
+
+[[bench]]
+name = "mul_table"
+harness = false
