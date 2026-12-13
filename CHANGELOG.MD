@@ -2,7 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.0] - 2026-12-13
+
+### 🚀 Features
+
+- Support input from stdin
+
+### 🐛 Bug Fixes
+
+- Typo in cli usage
+
 ## [0.1.0] - 2026-12-12
+
+### 📚 Documentation
+
+- *(readme)* Remove note from library
+
+### ⚙️ Miscellaneous Tasks
+
+- Fix release permissions
+
+## [gfshare-core-v0.1.0] - 2026-12-12
 
 ### 🚀 Features
 
