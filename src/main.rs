@@ -58,6 +58,9 @@ enum Command {
         shares: NonZeroU8,
 
         /// The input file to split into shares.
+        ///
+        /// Pass "-" to read from standard input. In that case the output stem
+        /// is required.
         #[arg()]
         input: PathBuf,
 
@@ -94,7 +97,13 @@ fn do_split(
 ) -> Result<()> {
     let mut sharenrs: Vec<NonZeroU8> = vec![NonZeroU8::MIN; shares.get() as usize];
     let mut buffer = Zeroizing::new([0u8; BUFFER_SIZE]);
-    let mut input_file = File::open(input)?;
+    let (mut input_file, size_hint): (Box<dyn Read>, usize) = if input == Path::new("-") {
+        (Box::new(io::stdin().lock()), BUFFER_SIZE)
+    } else {
+        let file = File::open(input)?;
+        let len = file.metadata()?.len().try_into().unwrap_or(usize::MAX);
+        (Box::new(file), BUFFER_SIZE.min(len))
+    };
     let mut out_files = Vec::new();
     let mut rng = rand::rng();
     for i in 0..shares.get() {
@@ -109,17 +118,7 @@ fn do_split(
             output_stem.display()
         ))?);
     }
-    let mut encoder = Encoder::new(
-        BUFFER_SIZE.min(
-            input_file
-                .metadata()?
-                .len()
-                .try_into()
-                .unwrap_or(usize::MAX),
-        ),
-        threshold,
-        sharenrs.clone(),
-    )?;
+    let mut encoder = Encoder::new(size_hint, threshold, sharenrs.clone())?;
 
     loop {
         let bytes_read = read_full(&mut input_file, &mut *buffer)?;
@@ -241,7 +240,13 @@ fn main() -> Result<()> {
             input,
             output,
         } => {
-            let output_stem = output.unwrap_or_else(|| input.clone());
+            let output_stem = match output {
+                Some(output) => output,
+                None if input == Path::new("-") => {
+                    anyhow::bail!("An output stem is required when reading from stdin")
+                }
+                None => input.clone(),
+            };
             do_split(shares, threshold, input, &output_stem)
         }
         Command::Combine { output, input } => {
