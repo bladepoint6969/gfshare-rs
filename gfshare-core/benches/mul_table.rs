@@ -8,7 +8,7 @@ use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_m
 use gfshare_core::Encoder;
 use rand::{Rng, SeedableRng, rngs::StdRng};
 
-const SIZES: [usize; 6] = [16, 32, 256, 1024, 4096, 65536];
+const SIZES: &[usize] = &[16, 32, 64, 128, 256, 512, 1024, 4096];
 const THRESHOLD: u8 = 3;
 const SHARE_NR: u8 = 7;
 
@@ -60,7 +60,7 @@ fn bench(c: &mut Criterion) {
     assert!(sharenrs.contains(&nr));
 
     let mut group = c.benchmark_group("get_share");
-    for size in SIZES {
+    for &size in SIZES {
         let mut secret = vec![0u8; size];
         StdRng::seed_from_u64(1).fill_bytes(&mut secret);
 
@@ -79,7 +79,7 @@ fn bench(c: &mut Criterion) {
         );
 
         group.throughput(Throughput::Bytes(size as u64));
-        group.bench_with_input(BenchmarkId::new("mul_table", size), &size, |b, _| {
+        group.bench_with_input(BenchmarkId::new("encoder", size), &size, |b, _| {
             b.iter(|| black_box(enc.get_share(black_box(nr)).unwrap()));
         });
         group.bench_with_input(BenchmarkId::new("log_exp", size), &size, |b, _| {

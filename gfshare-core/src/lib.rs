@@ -52,6 +52,62 @@ static EXPS: [u8; 510] = {
     long_exps
 };
 
+/// Minimum number of byte multiplications for which building a 256-entry
+/// multiply table beats per-byte log/exp lookups.
+const MUL_TABLE_MIN_WORK: usize = 256;
+
+/// Multiplies bytes by a fixed, non-zero field element given by its log.
+///
+/// The strategy is chosen once, in [`Scaler::new`], so there is no per-byte
+/// decision. Neither strategy branches on the data.
+// Short-lived and stack-only; boxing the table would add an allocation per call.
+#[allow(clippy::large_enum_variant)]
+enum Scaler {
+    /// `table[b]` is `b * factor`. Costs 255 lookups to build.
+    Table([u8; 256]),
+    /// The log of the factor. Two lookups and a mask per byte.
+    LogExp(usize),
+}
+
+impl Scaler {
+    /// `factor_log` is the log of the factor (0..=254). `work` is the total
+    /// number of bytes that will be multiplied with this scaler.
+    fn new(factor_log: usize, work: usize) -> Self {
+        if work < MUL_TABLE_MIN_WORK {
+            return Self::LogExp(factor_log);
+        }
+        let mut table = [0u8; 256];
+        // `table[0]` stays 0, which is the correct product.
+        for (b, m) in table.iter_mut().enumerate().skip(1) {
+            *m = EXPS[factor_log + LOGS[b] as usize];
+        }
+        Self::Table(table)
+    }
+
+    /// With `SCALE_DST`, computes `dst[k] = dst[k] * factor ^ src[k]`.
+    /// Otherwise computes `dst[k] ^= src[k] * factor`.
+    fn mul_xor<const SCALE_DST: bool>(&self, dst: &mut [u8], src: &[u8]) {
+        match self {
+            Self::Table(table) => Self::run::<SCALE_DST>(dst, src, |b| table[b as usize]),
+            Self::LogExp(log) => Self::run::<SCALE_DST>(dst, src, |b| {
+                // `LOGS[0]` is a placeholder, so mask the result to 0 when `b` is 0.
+                EXPS[log + LOGS[b as usize] as usize] & u8::from(b != 0).wrapping_neg()
+            }),
+        }
+    }
+
+    #[inline(always)]
+    fn run<const SCALE_DST: bool>(dst: &mut [u8], src: &[u8], mul: impl Fn(u8) -> u8) {
+        for (d, &s) in dst.iter_mut().zip(src) {
+            if SCALE_DST {
+                *d = mul(*d) ^ s;
+            } else {
+                *d ^= mul(s);
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, thiserror::Error)]
 /// An error type for the SSSS encoder and decoder.
 pub enum Error {
@@ -128,20 +184,13 @@ impl Encoder {
             return Ok(share);
         }
         let ilog = LOGS[share_nr.get() as usize] as usize;
-        // `mul[b]` is `b * share_nr` in GF(256). A table lookup per byte is
-        // branch-free and faster than going through the log/exp tables each time.
-        // The table depends only on the (public) share number.
-        let mut mul = [0u8; 256];
-        for (b, m) in mul.iter_mut().enumerate().skip(1) {
-            *m = EXPS[ilog + LOGS[b] as usize];
-        }
+        let rounds = self.threshold.get() as usize - 1;
+        let scaler = Scaler::new(ilog, rounds * self.size);
         let mut coeffs = self.coeffs.chunks_exact(self.size);
         share.copy_from_slice(coeffs.next().expect("threshold is at least 1"));
 
-        for coeff in coeffs.take(self.threshold.get() as usize - 1) {
-            for (b, &c) in share.iter_mut().zip(coeff) {
-                *b = mul[*b as usize] ^ c;
-            }
+        for coeff in coeffs.take(rounds) {
+            scaler.mul_xor::<true>(&mut share, coeff);
         }
 
         Ok(share)
@@ -227,15 +276,9 @@ impl Decoder {
             }
             l1_top -= l1_bottom;
 
-            // `mul[b]` is `b * L(i)` in GF(256); `mul[0]` stays 0.
-            let mut mul = [0u8; 256];
-            for (b, m) in mul.iter_mut().enumerate().skip(1) {
-                *m = EXPS[l1_top as usize + LOGS[b] as usize];
-            }
+            let scaler = Scaler::new(l1_top as usize, self.size);
             let share = &self.shares[self.size * i_idx..][..self.size];
-            for (b, &share_byte) in secret.iter_mut().zip(share) {
-                *b ^= mul[share_byte as usize];
-            }
+            scaler.mul_xor::<false>(secret, share);
         }
 
         Ok(())
