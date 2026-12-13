@@ -68,7 +68,7 @@ enum Command {
         ///
         /// Defaults to the input file name.
         ///
-        /// The program will automaticall add ".NNN" to the output stem for each share.
+        /// The program will automatically add ".NNN" to the output stem for each share.
         #[arg()]
         output: Option<PathBuf>,
     },
