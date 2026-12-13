@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.2] - 2026-12-13
+
+### 🚜 Refactor
+
+- *(lib)* Change rand dependency to rand-core
+
 ## [0.2.1] - 2026-12-13
 
 ### ⚡ Performance
