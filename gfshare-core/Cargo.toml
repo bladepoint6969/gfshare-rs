@@ -12,12 +12,13 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-rand.workspace = true
+rand_core = "0.10"
 thiserror.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
 criterion = "0.8.2"
+rand.workspace = true
 
 [[bench]]
 name = "mul_table"

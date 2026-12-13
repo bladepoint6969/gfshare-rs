@@ -160,7 +160,7 @@ impl Encoder {
     }
 
     /// Provide a secret to the encoder. (this re-scrambles the coefficients)
-    pub fn set_secret(&mut self, secret: &[u8], rng: &mut impl rand::CryptoRng) {
+    pub fn set_secret(&mut self, secret: &[u8], rng: &mut impl rand_core::CryptoRng) {
         if secret.len() != self.size {
             self.size = secret.len();
             self.coeffs.zeroize();
