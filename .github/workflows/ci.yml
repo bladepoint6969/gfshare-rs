@@ -88,16 +88,24 @@ jobs:
         run: cargo build --target=${{ matrix.job.target }} --locked
 
   no_std:
-    name: no_std build
+    name: no_std build ${{matrix.target}}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - thumbv7em-none-eabihf
+          # No atomic compare-and-swap
+          - thumbv6m-none-eabi
+          - riscv32imc-unknown-none-elf
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: thumbv7em-none-eabihf
+          targets: ${{ matrix.target }}
       # A target without `std` fails the build if gfshare-core pulls it in.
-      - run: cargo build -p gfshare-core --target thumbv7em-none-eabihf --locked
+      - run: cargo build -p gfshare-core --target ${{ matrix.target }} --locked
 
   clippy:
     name: Clippy
