@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.4.0] - 2026-12-14
+
+### 🐛 Bug Fixes
+
+- [**breaking**] Reject duplicate share numbers and validate split arguments
+
+### 📚 Documentation
+
+- *(readme)* Add CI status badge
+
+### ⚙️ Miscellaneous Tasks
+
+- Add more no-std targets
+
 ## [0.3.1] - 2026-12-14
 
 ### 🚀 Features
