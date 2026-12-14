@@ -1,6 +1,6 @@
 # gfshare
 
-[![Latest Version]][crates.io] ![License]
+[![Latest Version]][crates.io] ![License] [![CI]][CI workflow]
 
 A Rust implementation of Shamir's Secret Sharing Scheme over GF(2^8), based on
 [libgfshare](https://github.com/kinnison/libgfshare) (the
@@ -114,3 +114,5 @@ libgfshare was itself heavily inspired by Mark D. Wooding's catacomb library.
 [crates.io]: https://crates.io/crates/gfshare
 [License]: https://img.shields.io/crates/l/gfshare.svg?
 [Latest Version]: https://img.shields.io/crates/v/gfshare.svg?
+[CI]: https://github.com/bladepoint6969/gfshare-rs/actions/workflows/ci.yml/badge.svg
+[CI workflow]: https://github.com/bladepoint6969/gfshare-rs/actions/workflows/ci.yml
