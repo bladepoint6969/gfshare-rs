@@ -1,5 +1,6 @@
 //! A Rust implementation of `libgfshare`, a library for Shamir's Secret Sharing Scheme (SSSS).
 
+#![no_std]
 #![forbid(unsafe_code)]
 #![deny(
     missing_copy_implementations,
@@ -12,7 +13,11 @@
     clippy::unwrap_used
 )]
 
-use std::num::NonZeroU8;
+extern crate alloc;
+
+use alloc::vec;
+use alloc::vec::Vec;
+use core::num::NonZeroU8;
 
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
@@ -135,8 +140,8 @@ pub struct Encoder {
 }
 
 /// Hand-written so that the coefficients (which contain the secret) never appear in logs.
-impl std::fmt::Debug for Encoder {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for Encoder {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Encoder")
             .field("size", &self.size)
             .field("threshold", &self.threshold)
@@ -220,8 +225,8 @@ pub struct Decoder {
 }
 
 /// Hand-written so that the buffered shares never appear in logs.
-impl std::fmt::Debug for Decoder {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for Decoder {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Decoder")
             .field("size", &self.size)
             .field("sharenrs", &self.sharenrs)
@@ -311,8 +316,11 @@ impl Decoder {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
+    extern crate std;
+
     use crate::{Decoder, EXPS, Encoder, LOGS};
-    use std::num::NonZeroU8;
+    use alloc::{format, vec, vec::Vec};
+    use core::num::NonZeroU8;
 
     fn nz(x: u8) -> NonZeroU8 {
         NonZeroU8::new(x).expect("non-zero share number")
