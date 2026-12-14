@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.0] - 2026-12-14
+
+### 🚀 Features
+
+- Add option to write share into a provided buffer
+
 ## [0.2.2] - 2026-12-13
 
 ### 🚜 Refactor
