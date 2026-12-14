@@ -128,6 +128,24 @@ pub enum Error {
     #[error("Invalid buffer size: expected {0}, got {1}")]
     /// An error indicating that a provided output buffer is too small.
     BufferTooSmall(usize, usize),
+    #[error("Duplicate share numbers")]
+    /// An error indicating that the provided share numbers contain a duplicate.
+    DuplicateShareNumber,
+}
+
+/// Returns an error if any share number appears more than once.
+///
+/// Share numbers are non-zero bytes, so a fixed-size table avoids allocating.
+fn ensure_unique(sharenrs: &[NonZeroU8]) -> Result<(), Error> {
+    let mut seen = [false; 256];
+    for nr in sharenrs {
+        let slot = &mut seen[nr.get() as usize];
+        if *slot {
+            return Err(Error::DuplicateShareNumber);
+        }
+        *slot = true;
+    }
+    Ok(())
 }
 
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
@@ -152,7 +170,11 @@ impl core::fmt::Debug for Encoder {
 
 impl Encoder {
     /// Creates a new `Encoder` with the given parameters.
+    ///
+    /// Returns an error if `threshold` exceeds the number of shares or if
+    /// `sharenrs` contains duplicates.
     pub fn new(size: usize, threshold: NonZeroU8, sharenrs: Vec<NonZeroU8>) -> Result<Self, Error> {
+        ensure_unique(&sharenrs)?;
         if threshold.get() as usize > sharenrs.len() {
             return Err(Error::InvalidThreshold(threshold, sharenrs.len()));
         }
@@ -236,20 +258,28 @@ impl core::fmt::Debug for Decoder {
 
 impl Decoder {
     /// Creates a new `Decoder` with the given parameters.
-    pub fn new(size: usize, sharenrs: Vec<NonZeroU8>) -> Self {
+    ///
+    /// Returns an error if `sharenrs` contains duplicates.
+    pub fn new(size: usize, sharenrs: Vec<NonZeroU8>) -> Result<Self, Error> {
+        ensure_unique(&sharenrs)?;
         let share_size = sharenrs.len() * size;
-        Self {
+        Ok(Self {
             size,
             sharenrs,
             shares: vec![0u8; share_size],
-        }
+        })
     }
 
     /// Inform the decoder a change in share indexes
-    pub fn new_shares(&mut self, sharenrs: Vec<NonZeroU8>) {
+    ///
+    /// Returns an error if `sharenrs` contains duplicates, in which case the
+    /// decoder is left unchanged.
+    pub fn new_shares(&mut self, sharenrs: Vec<NonZeroU8>) -> Result<(), Error> {
+        ensure_unique(&sharenrs)?;
         self.sharenrs = sharenrs;
         self.shares.zeroize();
         self.shares.resize(self.sharenrs.len() * self.size, 0);
+        Ok(())
     }
 
     /// Provide a share context with one of the shares.
@@ -352,7 +382,8 @@ mod tests {
 
         // Any 3 of the 5 shares, in any order, recover the secret.
         for combo in [[0usize, 1, 2], [2, 3, 4], [0, 3, 4], [4, 1, 0]] {
-            let mut dec = Decoder::new(secret.len(), combo.iter().map(|&i| nrs[i]).collect());
+            let mut dec = Decoder::new(secret.len(), combo.iter().map(|&i| nrs[i]).collect())
+                .expect("unique share numbers");
             for &i in &combo {
                 dec.give_share(nrs[i], &shares[i])
                     .expect("known share number");
@@ -361,7 +392,8 @@ mod tests {
         }
 
         // Empty slots (`None`) are skipped.
-        let mut dec = Decoder::new(secret.len(), vec![nrs[0], nrs[2], nrs[4]]);
+        let mut dec =
+            Decoder::new(secret.len(), vec![nrs[0], nrs[2], nrs[4]]).expect("unique share numbers");
         for i in [0, 2, 4] {
             dec.give_share(nrs[i], &shares[i])
                 .expect("known share number");
@@ -374,7 +406,7 @@ mod tests {
         let nrs: Vec<_> = [1u8, 7, 20, 200, 255].into_iter().map(nz).collect();
         let mut enc = Encoder::new(secret.len(), nz(3), nrs.clone()).expect("valid encoder");
         enc.set_secret(secret, &mut rand::rng());
-        let mut dec = Decoder::new(secret.len(), nrs.to_vec());
+        let mut dec = Decoder::new(secret.len(), nrs.to_vec()).expect("unique share numbers");
         for &n in &nrs {
             dec.give_share(n, &enc.get_share(n).expect("known share number"))
                 .expect("known share number");
@@ -430,7 +462,7 @@ mod tests {
         assert!(!enc_dbg.contains("17, 34, 51, 68"), "{enc_dbg}");
         assert!(!enc_dbg.contains("coeffs"), "{enc_dbg}");
 
-        let mut dec = Decoder::new(secret.len(), nrs.clone());
+        let mut dec = Decoder::new(secret.len(), nrs.clone()).expect("unique share numbers");
         dec.give_share(nz(1), &[0xAB, 0xCD, 0xEF, 0x01])
             .expect("known share number");
         let dec_dbg = format!("{dec:?}");
@@ -446,8 +478,9 @@ mod tests {
         enc.set_secret(secret, &mut rand::rng());
 
         // Start with 4 slots, then switch to a different set of 3 numbers.
-        let mut dec = Decoder::new(secret.len(), nrs[..4].to_vec());
-        dec.new_shares(vec![nrs[4], nrs[0], nrs[2]]);
+        let mut dec = Decoder::new(secret.len(), nrs[..4].to_vec()).expect("unique share numbers");
+        dec.new_shares(vec![nrs[4], nrs[0], nrs[2]])
+            .expect("unique share numbers");
         for &n in &[nrs[4], nrs[0], nrs[2]] {
             dec.give_share(n, &enc.get_share(n).expect("known share number"))
                 .expect("known share number");
@@ -455,7 +488,7 @@ mod tests {
         assert_eq!(&**dec.extract().expect("buffer sized"), secret);
 
         // Growing again must not carry over the old shares.
-        dec.new_shares(nrs.clone());
+        dec.new_shares(nrs.clone()).expect("unique share numbers");
         assert!(dec.shares.iter().all(|&b| b == 0));
         assert_eq!(dec.shares.len(), nrs.len() * secret.len());
     }
@@ -467,8 +500,36 @@ mod tests {
         enc.set_secret(&[], &mut rand::rng());
         let share = enc.get_share(nz(1)).expect("known share number");
         assert!(share.is_empty());
-        let mut dec = Decoder::new(0, nrs);
+        let mut dec = Decoder::new(0, nrs).expect("unique share numbers");
         dec.give_share(nz(1), &share).expect("known share number");
         assert!(dec.extract().expect("buffer sized").is_empty());
+    }
+
+    #[test]
+    fn test_duplicate_share_numbers_rejected() {
+        let dup: Vec<_> = [1u8, 7, 1].into_iter().map(nz).collect();
+        assert!(matches!(
+            Encoder::new(4, nz(2), dup.clone()),
+            Err(crate::Error::DuplicateShareNumber)
+        ));
+        assert!(matches!(
+            Decoder::new(4, dup.clone()),
+            Err(crate::Error::DuplicateShareNumber)
+        ));
+
+        // A failed `new_shares` leaves the decoder as it was.
+        let ok: Vec<_> = [1u8, 2, 3].into_iter().map(nz).collect();
+        let mut dec = Decoder::new(4, ok.clone()).expect("unique share numbers");
+        assert!(matches!(
+            dec.new_shares(dup),
+            Err(crate::Error::DuplicateShareNumber)
+        ));
+        assert_eq!(dec.sharenrs, ok);
+
+        // The extremes of the range are not special.
+        let edge: Vec<_> = [1u8, 255].into_iter().map(nz).collect();
+        assert!(Encoder::new(4, nz(2), edge).is_ok());
+        let edge_dup: Vec<_> = [255u8, 255].into_iter().map(nz).collect();
+        assert!(Encoder::new(4, nz(2), edge_dup).is_err());
     }
 }

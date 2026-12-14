@@ -76,7 +76,7 @@ fn main() -> Result<(), gfshare_core::Error> {
 
     // Recombine from shares 2, 4 and 5.
     let used = vec![nr(2), nr(4), nr(5)];
-    let mut decoder = Decoder::new(secret.len(), used.clone());
+    let mut decoder = Decoder::new(secret.len(), used.clone())?;
     for n in used {
         decoder.give_share(n, &encoder.get_share(n)?)?;
     }

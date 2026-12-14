@@ -16,7 +16,7 @@ use std::{
 };
 
 use anyhow::Result;
-use clap::Parser;
+use clap::{CommandFactory, Parser, error::ErrorKind};
 use gfshare_core::{Decoder, Encoder};
 use rand::RngExt;
 use zeroize::Zeroizing;
@@ -39,6 +39,15 @@ enum CombineError {
     ReadMismatch,
 }
 
+/// Parses a `u8` that must be at least 2.
+fn parse_at_least_two(s: &str) -> Result<NonZeroU8, String> {
+    let n: u8 = s.parse().map_err(|e| format!("{e}"))?;
+    if n < 2 {
+        return Err(format!("{n} is not in 2..=255"));
+    }
+    Ok(NonZeroU8::new(n).expect("n >= 2"))
+}
+
 #[derive(clap::Parser)]
 #[command(author, version, about)]
 struct Cli {
@@ -50,11 +59,11 @@ struct Cli {
 enum Command {
     Split {
         /// The number of shares required to reconstruct the secret.
-        #[arg(short, visible_short_alias = 'n', long, default_value_t = NonZeroU8::new(3).expect("3 is nonzero"))]
+        #[arg(short, visible_short_alias = 'n', long, default_value_t = NonZeroU8::new(3).expect("3 is nonzero"), value_parser = parse_at_least_two)]
         threshold: NonZeroU8,
 
         /// The total number of shares to create.
-        #[arg(short, long, visible_short_alias = 'm', default_value_t = NonZeroU8::new(5).expect("5 is nonzero"))]
+        #[arg(short, long, visible_short_alias = 'm', default_value_t = NonZeroU8::new(5).expect("5 is nonzero"), value_parser = parse_at_least_two)]
         shares: NonZeroU8,
 
         /// The input file to split into shares.
@@ -207,7 +216,7 @@ fn do_combine(output_file: &Path, input_files: &[PathBuf], sharenrs: Vec<NonZero
         files.push(file);
     }
 
-    let mut decoder = Decoder::new(BUFFER_SIZE, sharenrs.clone());
+    let mut decoder = Decoder::new(BUFFER_SIZE, sharenrs.clone())?;
     let mut buffer = Zeroizing::new([0u8; BUFFER_SIZE]);
     loop {
         let bytes_read = read_full(&mut files[0], &mut *buffer)?;
@@ -240,10 +249,29 @@ fn main() -> Result<()> {
             input,
             output,
         } => {
+            if threshold > shares {
+                Cli::command()
+                    .find_subcommand_mut("split")
+                    .expect("split subcommand")
+                    .error(
+                        ErrorKind::ValueValidation,
+                        format!(
+                            "threshold ({threshold}) cannot exceed the number of shares ({shares})"
+                        ),
+                    )
+                    .exit();
+            }
             let output_stem = match output {
                 Some(output) => output,
                 None if input == Path::new("-") => {
-                    anyhow::bail!("An output stem is required when reading from stdin")
+                    Cli::command()
+                        .find_subcommand_mut("split")
+                        .expect("split subcommand")
+                        .error(
+                            ErrorKind::MissingRequiredArgument,
+                            "An output stem is required when reading from stdin",
+                        )
+                        .exit();
                 }
                 None => input.clone(),
             };
