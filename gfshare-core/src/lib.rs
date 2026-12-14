@@ -175,13 +175,17 @@ impl Encoder {
     /// Extract a share from the context. The share number must be one of the share numbers provided to the encoder.
     ///
     /// `share_nr` is the number of the share you want.
-    pub fn get_share(&self, share_nr: NonZeroU8) -> Result<Vec<u8>, Error> {
-        let mut share = vec![0u8; self.size];
+    pub fn share_to_buf(&self, share_nr: NonZeroU8, share: &mut [u8]) -> Result<(), Error> {
+        if share.len() < self.size {
+            return Err(Error::BufferTooSmall(self.size, share.len()));
+        }
         let Some(share_nr) = self.sharenrs.iter().find(|&n| n == &share_nr) else {
             return Err(Error::InvalidShareNumber(share_nr));
         };
+        let share = &mut share[..self.size];
+        share.fill(0);
         if self.size == 0 {
-            return Ok(share);
+            return Ok(());
         }
         let ilog = LOGS[share_nr.get() as usize] as usize;
         let rounds = self.threshold.get() as usize - 1;
@@ -190,8 +194,18 @@ impl Encoder {
         share.copy_from_slice(coeffs.next().expect("threshold is at least 1"));
 
         for coeff in coeffs.take(rounds) {
-            scaler.mul_xor::<true>(&mut share, coeff);
+            scaler.mul_xor::<true>(share, coeff);
         }
+
+        Ok(())
+    }
+
+    /// Extract a share from the context. The share number must be one of the share numbers provided to the encoder.
+    ///
+    /// `share_nr` is the number of the share you want.
+    pub fn get_share(&self, share_nr: NonZeroU8) -> Result<Vec<u8>, Error> {
+        let mut share = vec![0u8; self.size];
+        self.share_to_buf(share_nr, &mut share)?;
 
         Ok(share)
     }

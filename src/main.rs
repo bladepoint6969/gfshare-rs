@@ -128,9 +128,9 @@ fn do_split(
 
         encoder.set_secret(&buffer[..bytes_read], &mut rng);
         for (i, share) in sharenrs.iter().enumerate() {
-            let share_content = encoder.get_share(*share)?;
+            encoder.share_to_buf(*share, &mut *buffer)?;
             let out = out_files.get_mut(i).expect("Out file should exist");
-            out.write_all(&share_content[..bytes_read])?;
+            out.write_all(&buffer[..bytes_read])?;
         }
     }
 
