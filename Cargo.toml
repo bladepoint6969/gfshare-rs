@@ -26,7 +26,7 @@ categories = ["cryptography", "algorithms"]
 [workspace.dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
-gfshare-core = { version = "0.4", path = "gfshare-core" }
+gfshare-core = { version = "0.5", path = "gfshare-core" }
 rand = "0.10"
 thiserror = { version = "2", default-features = false }
 zeroize = { version = "1", default-features = false, features = ["alloc", "zeroize_derive"] }
