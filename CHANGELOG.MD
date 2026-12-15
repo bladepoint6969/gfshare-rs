@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [gfshare-core-v0.5.0] - 2026-12-15
+
+### 🚀 Features
+
+- Add support for fallible RNG
+
 ## [0.4.0] - 2026-12-14
 
 ### 🐛 Bug Fixes
