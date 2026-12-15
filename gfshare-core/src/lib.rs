@@ -188,6 +188,28 @@ impl Encoder {
 
     /// Provide a secret to the encoder. (this re-scrambles the coefficients)
     pub fn set_secret(&mut self, secret: &[u8], rng: &mut impl rand_core::CryptoRng) {
+        let Ok(()) = self.try_set_secret(secret, rng);
+    }
+
+    /// Provide a secret to the encoder, using a fallible RNG. (this
+    /// re-scrambles the coefficients)
+    ///
+    /// This is the fallible counterpart of [`set_secret`](Self::set_secret),
+    /// for RNGs such as OS entropy sources that can fail.
+    ///
+    /// # Errors
+    ///
+    /// Returns the RNG's error if it fails to produce random bytes. In that
+    /// case all coefficients are zeroed, so no part of the previous or new
+    /// secret is retained. The encoder is then in an unusable state: it will
+    /// still produce shares, but they are shares of an all-zero secret. Call
+    /// `set_secret` or `try_set_secret` again successfully before extracting
+    /// any shares.
+    pub fn try_set_secret<R: rand_core::TryCryptoRng>(
+        &mut self,
+        secret: &[u8],
+        rng: &mut R,
+    ) -> Result<(), R::Error> {
         if secret.len() != self.size {
             self.size = secret.len();
             self.coeffs.zeroize();
@@ -195,8 +217,14 @@ impl Encoder {
                 .resize(self.threshold.get() as usize * self.size, 0);
         }
         let count = (self.threshold.get() as usize - 1) * self.size;
+        if let Err(e) = rng.try_fill_bytes(&mut self.coeffs[..count]) {
+            // Zero in place. `Vec::zeroize` would also truncate to length 0,
+            // leaving `coeffs` out of step with `size`.
+            self.coeffs.as_mut_slice().zeroize();
+            return Err(e);
+        }
         self.coeffs[count..count + self.size].copy_from_slice(secret);
-        rng.fill_bytes(&mut self.coeffs[..count]);
+        Ok(())
     }
 
     /// Extract a share from the context. The share number must be one of the share numbers provided to the encoder.
@@ -351,6 +379,57 @@ mod tests {
     use crate::{Decoder, EXPS, Encoder, LOGS};
     use alloc::{format, vec, vec::Vec};
     use core::num::NonZeroU8;
+
+    struct BadRng;
+    #[derive(Debug, Clone, Copy)]
+    struct MyRngErr;
+
+    impl core::fmt::Display for MyRngErr {
+        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            core::fmt::Debug::fmt(self, f)
+        }
+    }
+
+    impl core::error::Error for MyRngErr {}
+
+    impl rand_core::TryRng for BadRng {
+        type Error = MyRngErr;
+
+        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+            Err(MyRngErr)
+        }
+
+        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+            Err(MyRngErr)
+        }
+
+        fn try_fill_bytes(&mut self, _dst: &mut [u8]) -> Result<(), Self::Error> {
+            Err(MyRngErr)
+        }
+    }
+
+    impl rand_core::TryCryptoRng for BadRng {}
+
+    struct FixedRng;
+
+    impl rand_core::TryRng for FixedRng {
+        type Error = core::convert::Infallible;
+
+        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+            Ok(0xdeadbeef)
+        }
+
+        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+            Ok(0xdeadbeefdeadbeef)
+        }
+
+        fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
+            dst.fill(0xbe);
+            Ok(())
+        }
+    }
+
+    impl rand_core::TryCryptoRng for FixedRng {}
 
     fn nz(x: u8) -> NonZeroU8 {
         NonZeroU8::new(x).expect("non-zero share number")
@@ -531,5 +610,83 @@ mod tests {
         assert!(Encoder::new(4, nz(2), edge).is_ok());
         let edge_dup: Vec<_> = [255u8, 255].into_iter().map(nz).collect();
         assert!(Encoder::new(4, nz(2), edge_dup).is_err());
+    }
+
+    #[test]
+    fn try_set_secret_propagates_rng_error() {
+        let mut enc = Encoder::new(4, nz(2), vec![nz(1), nz(2)]).unwrap();
+        assert!(enc.try_set_secret(b"abcd", &mut BadRng).is_err());
+    }
+
+    #[test]
+    fn try_set_secret_failure_leaves_no_secret_behind() {
+        let mut enc = Encoder::new(4, nz(2), vec![nz(1), nz(2)]).unwrap();
+        enc.set_secret(b"abcd", &mut rand::rng());
+        assert!(enc.try_set_secret(b"wxyz", &mut BadRng).is_err());
+        assert_eq!(enc.coeffs.len(), 2 * 4);
+        assert!(enc.coeffs.iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn encoder_recovers_after_failed_try_set_secret() {
+        let mut enc = Encoder::new(4, nz(2), vec![nz(1), nz(2)]).unwrap();
+        enc.set_secret(b"abcd", &mut rand::rng());
+        assert!(enc.try_set_secret(b"wxyz", &mut BadRng).is_err());
+
+        // Same size as before the failure, so the buffer must still be sized.
+        enc.set_secret(b"wxyz", &mut rand::rng());
+        let mut dec = Decoder::new(4, vec![nz(1), nz(2)]).unwrap();
+        for n in [1, 2] {
+            dec.give_share(nz(n), &enc.get_share(nz(n)).unwrap())
+                .unwrap();
+        }
+        assert_eq!(&dec.extract().unwrap()[..], b"wxyz");
+    }
+
+    #[test]
+    fn try_set_secret_succeeds_with_sys_rng() {
+        let secret = [0xA5u8; 32];
+        let mut enc = Encoder::new(secret.len(), nz(2), vec![nz(1), nz(2)]).unwrap();
+        enc.try_set_secret(&secret, &mut rand::rngs::SysRng)
+            .expect("SysRng");
+        assert!(enc.coeffs[..secret.len()].iter().any(|&b| b != 0));
+
+        let mut dec = Decoder::new(secret.len(), vec![nz(1), nz(2)]).unwrap();
+        for n in [1, 2] {
+            dec.give_share(nz(n), &enc.get_share(nz(n)).unwrap())
+                .unwrap();
+        }
+        assert_eq!(&dec.extract().unwrap()[..], &secret);
+    }
+
+    #[test]
+    fn try_set_secret_writes_random_bytes() {
+        let secret = [0xA5u8; 32];
+        let mut enc = Encoder::new(secret.len(), nz(2), vec![nz(1), nz(2)]).unwrap();
+        enc.try_set_secret(&secret, &mut FixedRng)
+            .expect("FixedRng");
+        assert!(enc.coeffs[..secret.len()].iter().all(|&b| b == 0xbe));
+
+        let mut dec = Decoder::new(secret.len(), vec![nz(1), nz(2)]).unwrap();
+        for n in [1, 2] {
+            dec.give_share(nz(n), &enc.get_share(nz(n)).unwrap())
+                .unwrap();
+        }
+        assert_eq!(&dec.extract().unwrap()[..], &secret);
+    }
+
+    #[test]
+    fn set_secret_writes_random_bytes() {
+        let secret = [0xA5u8; 32];
+        let mut enc = Encoder::new(secret.len(), nz(2), vec![nz(1), nz(2)]).unwrap();
+        enc.set_secret(&secret, &mut FixedRng);
+        assert!(enc.coeffs[..secret.len()].iter().all(|&b| b == 0xbe));
+
+        let mut dec = Decoder::new(secret.len(), vec![nz(1), nz(2)]).unwrap();
+        for n in [1, 2] {
+            dec.give_share(nz(n), &enc.get_share(nz(n)).unwrap())
+                .unwrap();
+        }
+        assert_eq!(&dec.extract().unwrap()[..], &secret);
     }
 }
